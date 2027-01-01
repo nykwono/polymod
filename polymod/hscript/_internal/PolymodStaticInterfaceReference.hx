@@ -29,9 +29,9 @@ class PolymodStaticInterfaceReference
 
   function get_interfaceDecl():InterfaceDecl
   {
-    if (Interp.findScriptInterfaceDescriptor(id) != null)
+    if (Environment.instance.scriptInterfaceExists(id))
     {
-      return Interp.findScriptInterfaceDescriptor(id);
+      return Environment.instance.findScriptInterfaceDescriptor(id);
     }
     return null;
   }
@@ -66,7 +66,7 @@ class PolymodStaticInterfaceReference
   public static function cacheScriptedInterfaces():Void
   {
     @:privateAccess
-    var keys:Array<String> = [for (key in Interp._scriptInterfaceDescriptors.keys()) key];
+    var keys:Array<String> = [for (key in Environment.instance._scriptInterfaceDescriptors.keys()) key];
     for (key in keys)
     {
       tryBuild(key);
@@ -80,7 +80,7 @@ class PolymodStaticInterfaceReference
   public static function clearScriptedInterfaces():Void
   {
     @:privateAccess
-    var keys:Array<String> = [for (key in Interp._scriptInterfaceDescriptors.keys()) key];
+    var keys:Array<String> = [for (key in Environment.instance._scriptInterfaceDescriptors.keys()) key];
     for (key in keys)
     {
       var ref = _interfaceCache.get(key);
@@ -101,13 +101,13 @@ class PolymodStaticInterfaceReference
    */
   public static function tryBuild(id:String):PolymodStaticInterfaceReference
   {
-    if (!PolymodScriptClass.baseInterfaceClasses.contains(id) && Interp.findScriptInterfaceDescriptor(id) == null)
+    if (!PolymodScriptClass.baseInterfaceClasses.contains(id) && !Environment.instance.scriptInterfaceExists(id))
     {
       return null;
     }
     else
     {
-      if (_interfaceCache.exists(id)) return _interfaceCache.get(id);
+    if (_interfaceCache.exists(id)) return _interfaceCache.get(id);
 
       try
       {
@@ -119,8 +119,7 @@ class PolymodStaticInterfaceReference
       catch (e:String)
       {
         Polymod.error(SCRIPT_PARSE_FAILED, 'Failed to load interface "$id", script classes cannot implement it:\n$e', SCRIPT_RUNTIME);
-        @:privateAccess Interp._scriptInterfaceDescriptors.remove(id);
-        Interp.registryStamp++;
+        Environment.instance.removeScriptInterface(id);
         return null;
       }
     }
@@ -304,7 +303,7 @@ class PolymodStaticInterfaceReference
     if (chain.contains(key)) throw 'Interfaces form a circular dependency: ${currentChain.join('->')}';
 
     var fieldsDecl = new InterfaceFields();
-    var scriptDecl = Interp.findScriptInterfaceDescriptor(key);
+    var scriptDecl = Environment.instance.findScriptInterfaceDescriptor(key);
     if (scriptDecl == null) throw 'Interface "$key" is not loaded.';
 
     fieldsDecl.set(key, scriptDecl.fields);

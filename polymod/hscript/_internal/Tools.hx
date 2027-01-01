@@ -373,6 +373,16 @@ class Tools
   }
 
   /**
+   * Whether the given name is a valid type name (starts with an uppercase letter).
+   */
+  public static function isTypeName(name:String):Bool
+  {
+    var c:Null<Int> = name.charCodeAt(0);
+    return c != null && c >= 'A'.code && c <= 'Z'.code;
+  }
+
+
+  /**
    * Follows a `CType` until it hits the innermost one possible, akin to `haxe.macro.TypeTools.follow`.
    * @param t The `CType` to follow.
    * @param once Whether this function should call itself recursively.

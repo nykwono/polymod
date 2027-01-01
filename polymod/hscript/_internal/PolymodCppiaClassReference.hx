@@ -75,7 +75,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
   {
     // Only the active registry is dropped. What was loaded stays known, because it cannot be undone.
     registry.clear();
-    Interp.registryStamp++;
+    Environment.instance.registryStamp++;
   }
 
   /**
@@ -569,7 +569,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
       for (i in 0...previous.names.length)
       {
         registry.set(previous.names[i], previous.refs[i]);
-        Interp.registryStamp++;
+        Environment.instance.registryStamp++;
         everProvided.set(previous.names[i], true);
       }
 
@@ -775,7 +775,7 @@ class PolymodCppiaClassReference extends PolymodStaticClassReference
       }
 
       registry.set(name, cls);
-      Interp.registryStamp++;
+      Environment.instance.registryStamp++;
       everProvided.set(name, true);
       registered.push(name);
       registeredRefs.push(cls);

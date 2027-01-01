@@ -484,9 +484,9 @@ class PolymodScriptClass
       _scriptClassesByPackage = new Map<String, Array<String>>();
 
       // Arrange a list of module types to all validate imports with.
-      var scriptedTypes:Array<ModuleType> = [for (cls in Interp._scriptClassDescriptors) cls];
-      scriptedTypes = scriptedTypes.concat([for (inter in Interp._scriptInterfaceDescriptors) inter]);
-      scriptedTypes = scriptedTypes.concat([for (enm in Interp._scriptEnumDescriptors) enm]);
+      var scriptedTypes:Array<ModuleType> = [for (cls in Environment.instance._scriptClassDescriptors) cls];
+      scriptedTypes = scriptedTypes.concat([for (inter in Environment.instance._scriptInterfaceDescriptors) inter]);
+      scriptedTypes = scriptedTypes.concat([for (enm in Environment.instance._scriptEnumDescriptors) enm]);
 
       for (moduleType in scriptedTypes)
       {
@@ -521,7 +521,7 @@ class PolymodScriptClass
 
       // Append for scripted interfaces as well.
       @:privateAccess
-      for (key => decl in Interp._scriptClassDescriptors)
+      for (key => decl in Environment.instance._scriptClassDescriptors)
       {
         var interfaceExtends:Array<String> = [];
 
@@ -742,7 +742,7 @@ class PolymodScriptClass
   {
     var result = [];
     @:privateAccess
-    for (key => _value in Interp._scriptClassDescriptors)
+    for (key => _value in Environment.instance._scriptClassDescriptors)
     {
       result.push(key);
     }
@@ -779,7 +779,7 @@ class PolymodScriptClass
     #end
 
     @:privateAccess
-    for (key => value in Interp._scriptClassDescriptors)
+    for (key => value in Environment.instance._scriptClassDescriptors)
     {
       if (result.indexOf(key) != -1) continue;
 
@@ -821,7 +821,7 @@ class PolymodScriptClass
     };
 
     // Check if the superclass is a scripted class.
-    var classDescriptor:ClassDecl = Interp.findScriptClassDescriptor(fullSuperClsName);
+    var classDescriptor:ClassDecl = Environment.instance.findScriptClassDescriptor(fullSuperClsName);
 
     if (classDescriptor != null)
     {
@@ -921,11 +921,6 @@ class PolymodScriptClass
     return scriptInterp.setScriptClassStaticField(clsName, fieldName, fieldValue, bypassAccessor);
   }
 
-  public static function reloadPersistentStaticFields():Void
-  {
-    scriptInterp.reloadPersistentStaticFields();
-  }
-
   // Override version of Std.isOfType so we're able to test for scripted classes.
   public static function isOfType(v:Dynamic, t:Dynamic):Bool
   {
@@ -968,7 +963,7 @@ class PolymodScriptClass
       var typeNameSplit:Array<String> = typeFullName.split('.');
       var typeName:String = typeNameSplit.length < 1 ? typeFullName : typeNameSplit[typeNameSplit.length - 1];
 
-      typeClassDecl = Interp.findScriptClassDescriptor(typeFullName) ?? Interp.findScriptClassDescriptor(typeName) ?? null;
+      typeClassDecl = Environment.instance.findScriptClassDescriptor(typeFullName) ?? Environment.instance.findScriptClassDescriptor(typeName) ?? null;
       if (typeClassDecl != null)
       {
         // Re-assign full package.
@@ -1041,7 +1036,7 @@ class PolymodScriptClass
         var clsPath = pth.join('.');
         var clsName = pth[pth.length - 1];
 
-        if (Interp.findScriptClassDescriptor(clsPath) != null)
+        if (Environment.instance.scriptClassExists(clsPath))
         {
           targetClass = null;
         }
@@ -1200,7 +1195,7 @@ class PolymodScriptClass
     var fullExtendStringParts = fullExtendString.split('.');
     var extendString = fullExtendStringParts[fullExtendStringParts.length - 1];
 
-    var classDescriptor = Interp.findScriptClassDescriptor(fullExtendPath);
+    var classDescriptor = Environment.instance.findScriptClassDescriptor(fullExtendPath);
     if (classDescriptor != null)
     {
       var ref:PolymodStaticClassReference = PolymodStaticClassReference.tryBuild(fullExtendPath);
@@ -2031,7 +2026,7 @@ class PolymodScriptClass
 
     var createUsingFromScriptClass = (path:String) ->
     {
-      var scriptDecl:ClassDecl = Interp._scriptClassDescriptors.get(path);
+      var scriptDecl:ClassDecl = Environment.instance.findScriptClassDescriptor(path);
       var fields:Array<FieldDecl> = scriptDecl.staticFields;
       if (fields.length == 0) return null;
 
@@ -2059,7 +2054,7 @@ class PolymodScriptClass
       return usingMap;
     }
 
-    if (Interp._scriptClassDescriptors.exists(clsName))
+    if (Environment.instance.scriptClassExists(clsName))
     {
       return createUsingFromScriptClass(clsName);
     }

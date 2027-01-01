@@ -31,7 +31,7 @@ class ScriptPreheater
     var checked = 0;
     var count = 0;
 
-    for (name => decl in Interp._scriptClassDescriptors)
+    for (name => decl in Environment.instance._scriptClassDescriptors)
     {
       var fields:Map<String, Bool> = new Map();
       for (field in decl.fields) switch (field.kind)
@@ -44,7 +44,7 @@ class ScriptPreheater
       assigned.set(name, fields);
     }
 
-    for (name => decl in Interp._scriptClassDescriptors)
+    for (name => decl in Environment.instance._scriptClassDescriptors)
     {
       count++;
       for (field in decl.staticFields) switch (field.kind)
@@ -258,18 +258,18 @@ class ScriptPreheater
     if ((owner.imports != null && owner.imports.exists(name)) || (owner.importsToValidate != null && owner.importsToValidate.exists(name))) return true;
     if (name == owner.name || name == ownerName || name == Util.getFullyQualifiedName(owner)) return true;
     if (
-      Interp._scriptClassDescriptors.exists(name)
-      || Interp._scriptInterfaceDescriptors.exists(name)
-      || Interp._scriptEnumDescriptors.exists(name)
+      Environment.instance.scriptClassExists(name)
+      || Environment.instance.scriptInterfaceExists(name)
+      || Environment.instance.scriptEnumExists(name)
     ) return true;
 
     var pkg = owner.pkg == null ? '' : owner.pkg.join('.');
     if (
       pkg.length > 0
       && (
-        Interp._scriptClassDescriptors.exists('${pkg}.${name}')
-        || Interp._scriptInterfaceDescriptors.exists('${pkg}.${name}')
-        || Interp._scriptEnumDescriptors.exists('${pkg}.${name}')
+        Environment.instance.scriptClassExists('${pkg}.${name}')
+        || Environment.instance.scriptInterfaceExists('${pkg}.${name}')
+        || Environment.instance.scriptEnumExists('${pkg}.${name}')
       )
     ) return true;
     if (Type.resolveClass(name) != null || Type.resolveEnum(name) != null) return true;
@@ -277,10 +277,10 @@ class ScriptPreheater
     if (owner.imports != null) for (imp in owner.imports)
     {
       if (imp.enm != null && Type.getEnumConstructs(imp.enm).contains(name)) return true;
-      var enm = Interp._scriptEnumDescriptors.get(imp.fullPath);
+      var enm = Environment.instance.findScriptEnumDescriptor(imp.fullPath);
       if (enm != null && enm.fields.exists(field -> field.name == name)) return true;
     }
-    if (pkg.length > 0) for (enm in Interp._scriptEnumDescriptors) if (
+    if (pkg.length > 0) for (enm in Environment.instance._scriptEnumDescriptors) if (
       enm.pkg != null
       && enm.pkg.join('.') == pkg
       && enm.fields.exists(field -> field.name == name)
@@ -295,7 +295,7 @@ class ScriptPreheater
     includeCurrent:Bool,
     assigned:Map<String, Map<String, Bool>>):Bool
   {
-    var current = Interp._scriptClassDescriptors.get(className);
+    var current = Environment.instance.findScriptClassDescriptor(className);
     var currentName = className;
     var depth = 0;
     while (current != null && depth++ < 64)
@@ -318,12 +318,12 @@ class ScriptPreheater
       };
       var imported = current.imports == null ? null : current.imports.get(superName);
       var fullPath = imported != null ? imported.fullPath : superPath;
-      if (!Interp._scriptClassDescriptors.exists(fullPath) && fullPath.indexOf('.') == -1 && current.pkg != null)
+      if (!Environment.instance.scriptClassExists(fullPath) && fullPath.indexOf('.') == -1 && current.pkg != null)
       {
         var localPath = current.pkg.concat([fullPath]).join('.');
-        if (Interp._scriptClassDescriptors.exists(localPath)) fullPath = localPath;
+        if (Environment.instance.scriptClassExists(localPath)) fullPath = localPath;
       }
-      var parent = Interp._scriptClassDescriptors.get(fullPath);
+      var parent = Environment.instance.findScriptClassDescriptor(fullPath);
       if (parent != null)
       {
         current = parent;
@@ -352,14 +352,14 @@ class ScriptPreheater
     var path = preheatDottedPath(expr);
     if (path == null || locals.exists(path.split('.')[0])) return null;
     if (path == owner.name || path == ownerName) return ownerName;
-    if (Interp._scriptClassDescriptors.exists(path)) return path;
+    if (Environment.instance.scriptClassExists(path)) return path;
     if (path.indexOf('.') == -1)
     {
       var imported = owner.imports == null ? null : owner.imports.get(path);
-      if (imported != null && imported.field != true && Interp._scriptClassDescriptors.exists(imported.fullPath)) return imported.fullPath;
+      if (imported != null && imported.field != true && Environment.instance.scriptClassExists(imported.fullPath)) return imported.fullPath;
       var pkg = owner.pkg == null ? '' : owner.pkg.join('.');
       var localPath = pkg.length == 0 ? path : '${pkg}.${path}';
-      if (Interp._scriptClassDescriptors.exists(localPath)) return localPath;
+      if (Environment.instance.scriptClassExists(localPath)) return localPath;
     }
     return null;
   }

@@ -111,7 +111,7 @@ class Patches
   public static function registerDeclared():Void
   {
     @:privateAccess
-    for (clsName => decl in polymod.hscript._internal.Interp._scriptClassDescriptors)
+    for (clsName => decl in polymod.hscript._internal.Environment.instance._scriptClassDescriptors)
     {
       if (decl.meta == null || decl.meta.length == 0) continue;
 
@@ -142,7 +142,7 @@ class Patches
       }
       if (targets.length == 0) continue;
 
-      var owner:String = ownerOfOrigin(polymod.hscript._internal.Interp.scriptClassOrigins.get(clsName), clsName);
+      var owner:String = ownerOfOrigin(polymod.hscript._internal.Environment.instance.scriptClassOrigins.get(clsName), clsName);
       var hasPrefix:Bool = polymod.hscript._internal.PolymodScriptClass.hasScriptClassStaticFunction(clsName, 'prefix');
       var hasPostfix:Bool = polymod.hscript._internal.PolymodScriptClass.hasScriptClassStaticFunction(clsName, 'postfix');
       registerTargets(clsName, owner, targets, options, hasPrefix ? scriptCallback(clsName, 'prefix') : null,

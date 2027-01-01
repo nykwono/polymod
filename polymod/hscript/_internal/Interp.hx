@@ -47,29 +47,14 @@ private class Stop
 @:access(polymod.hscript._internal.PolymodAbstractScriptClass)
 @:access(polymod.hscript._internal.PolymodScriptClass)
 @:access(polymod.hscript._internal.PolymodEnum)
+@:access(polymod.hscript._internal.Environment)
 class Interp
 {
+  public static var nullSafeAccess:Bool = false;
+
   private var _proxy:PolymodAbstractScriptClass = null;
   var _classDeclOverride:ClassDecl = null;
   var targetCls:Class<Dynamic>;
-
-  private static var _scriptClassImports:SafeMap<Array<ClassImport>> = new SafeMap<Array<ClassImport>>();
-  private static var _scriptClassUsings:SafeMap<Array<ClassImport>> = new SafeMap<Array<ClassImport>>();
-  private static var _scriptClassDescriptors:SafeMap<ClassDecl> = new SafeMap<ClassDecl>();
-
-  /**
-   * The origin each scripted class was parsed from, like `hscriptClass(scripts/foo.hxc)`.
-   */
-  public static final scriptClassOrigins:Map<String, String> = new Map<String, String>();
-  private static var _scriptEnumDescriptors:SafeMap<EnumDecl> = new SafeMap<EnumDecl>();
-  private static var _scriptTypedefs:Map<String, Bool> = new Map<String, Bool>();
-
-  /**
-   * Changes when the registry changes.
-   * Compare with the lookup stamp to ensure any local chaches stay up-to-date.
-   */
-  public static var registryStamp:Int = 0;
-  public static var nullSafeAccess:Bool = false;
 
   var _plainIds:Map<String, Bool> = new Map<String, Bool>();
   var _plainDecl:Null<ClassDecl> = null;
@@ -78,55 +63,25 @@ class Interp
   var _enumNames:Map<String, Array<String>> = new Map<String, Array<String>>();
   var _lookupStamp:Int = -1;
 
-  inline function freshLookups():Void
-  {
-    if (_lookupStamp != registryStamp)
-    {
-      _lookupStamp = registryStamp;
-      _plainIds.clear();
-      _missedPaths.clear();
-      _enumIdents.clear();
-      _enumNames.clear();
-    }
-  }
-
-  function startsAtValue(e:Expr):Bool
-  {
-    var at:Expr = e;
-    while (true)
-    {
-      switch (Tools.expr(at))
-      {
-        case EField(sub, _):
-          at = sub;
-        case EIdent(id):
-          if (id == "this" || id == "super") return true;
-          if (locals.exists(id) || variables.exists(id)) return true;
-          @:privateAccess
-          return _proxy != null && _proxy.findVar(id, true) != null;
-        default:
-          return true;
-      }
-    }
-    return false;
-  }
-
-  static var _scriptInterfaceDescriptors:SafeMap<InterfaceDecl> = new SafeMap<InterfaceDecl>();
+  private var _nextCallObject:Dynamic = null;
 
   static var allowMetadataControlList:SafeMap<ClassAccessControl> = new SafeMap<ClassAccessControl>();
   static var accessMetadataControlList:SafeMap<ClassAccessControl> = new SafeMap<ClassAccessControl>();
 
-  static var _scriptPersistentFields:SafeMap<Map<String, Dynamic>> = new SafeMap<Map<String, Dynamic>>();
-
   static var _staticFieldDeclCache:SafeMap<FieldDecl> = new SafeMap<FieldDecl>();
-
   static var _classDeclUsingCache:SafeMap<Map<String, PolymodScriptClass.StaticExtensionDispatcher>> = new SafeMap<Map<String, PolymodScriptClass.StaticExtensionDispatcher>>();
 
-  static var _deprecatedTypes:SafeMap<String> = new SafeMap<String>();
-  static var _deprecatedFields:SafeMap<Map<String, String>> = new SafeMap<Map<String, String>>();
+  /**
+   * All types that have the `@:deprecated` metadata with them
+   * Used to alert the user when used.
+   */
+  static final _deprecatedTypes:SafeMap<String> = new SafeMap<String>();
 
-  var _cachedDeprecatedTypes:Array<String> = [];
-  var _cachedDeprecatedFields:Map<String, Array<String>> = [];
+  /**
+   * All fields mapped based on their scripted class that have the `@:deprecated` metadata with them
+   * Used to alert the user when used.
+   */
+  static final _deprecatedFields:SafeMap<Map<String, String>> = new SafeMap<Map<String, String>>();
 
   var _propTrack:Map<String, Bool> = [];
 
@@ -153,6 +108,10 @@ class Interp
   var inNoPrivateAccess:Bool = false;
 
   var inBypassAccessor:Bool = false;
+
+  var _cachedDeprecatedTypes:Array<String> = [];
+  var _cachedDeprecatedFields:Map<String, Array<String>> = [];
+
 
   function getClassDecl():Null<ClassDecl>
   {
@@ -287,8 +246,6 @@ class Interp
 
     return null;
   }
-
-  private var _nextCallObject:Dynamic = null;
 
   /**
    * Call a given function on a given target with the given arguments.
@@ -750,7 +707,7 @@ class Interp
     }
 
     #if POLYMOD_CPPIA
-    if (!_scriptClassDescriptors.exists(clsName))
+    if (!Environment.instance.scriptClassExists(clsName))
     {
       var cppia = PolymodCppiaClassReference.tryBuildCppia(clsName);
       if (cppia != null) return cppia.callFunction(fnName, args ?? []);
@@ -760,7 +717,7 @@ class Interp
     var fn:Null<FunctionDecl> = null;
     var imports:Map<String, ClassImport> = [];
 
-    var cls:Null<ClassDecl> = _scriptClassDescriptors.get(clsName);
+    var cls:Null<ClassDecl> = Environment.instance.findScriptClassDescriptor(clsName);
     if (cls != null)
     {
       imports = cls.imports;
@@ -852,178 +809,10 @@ class Interp
     }
   }
 
-  /**
-   * Whether the given name is a valid type name (starts with an uppercase letter).
-   */
-  static inline function isTypeName(name:String):Bool
-  {
-    var c:Null<Int> = name.charCodeAt(0);
-    return c != null && c >= 'A'.code && c <= 'Z'.code;
-  }
-
-  /**
-   * Given a class declaration, fetches all fields with the `@:unreflective` metadata and adds it to the script class blacklist.
-   * @param cls The class declaration.
-   */
-  static function registerScriptClassBlacklist(cls:ClassDecl):Void
-  {
-    var clsName:String = Util.getFullyQualifiedName(cls);
-    if (cls.meta.length > 0 && cls.meta.findIndex((m) -> return m.name == ':unreflective') != -1)
-    {
-      Polymod.blacklistScriptClassImport(clsName);
-    }
-
-    // Filter fields to see which have the `@:unreflective` metadata.
-    var staticFields:Array<String> = [for (field in cls.staticFields.filter((f) -> f.meta.length > 0 && f.meta.findIndex((m) -> return m.name == ':unreflective') != -1)) field.name];
-    var instanceFields:Array<String> = [for (field in cls.fields.filter((f) -> f.meta.length > 0 && f.meta.findIndex((m) -> return m.name == ':unreflective') != -1)) field.name];
-
-    if (staticFields.length > 0)
-      Polymod.blacklistScriptClassStaticFields(clsName, staticFields);
-
-    if (instanceFields.length > 0)
-      Polymod.blacklistScriptClassInstanceFields(clsName, instanceFields);
-  }
-
-  static function registerDeprecatedFields(path:String):Void
-  {
-    if (Interp.findScriptClassDescriptor(path) != null)
-    {
-      var decl:ClassDecl = Interp.findScriptClassDescriptor(path);
-
-      var deprecatedClassMeta = decl.meta.find((m) -> m.name == ':deprecated');
-      if (deprecatedClassMeta != null)
-      {
-        var message:String = Printer.toString(deprecatedClassMeta.params[0]);
-        _deprecatedTypes.set(path, message);
-      }
-
-      for (field in decl.fields.concat(decl.staticFields))
-      {
-        var deprecatedMeta = field.meta.find((m) -> m.name == ':deprecated');
-        if (deprecatedMeta != null)
-        {
-          var message:String = Printer.toString(deprecatedMeta.params[0]);
-          var fields:Map<String, String> = _deprecatedFields.get(path) ?? [];
-
-          fields.set(field.name, message);
-          _deprecatedFields.set(path, fields);
-        }
-      }
-    }
-    else if (Interp.findScriptInterfaceDescriptor(path) != null)
-    {
-      var decl:InterfaceDecl = Interp.findScriptInterfaceDescriptor(path);
-
-      var deprecatedClassMeta = decl.meta.find((m) -> m.name == ':deprecated');
-      if (deprecatedClassMeta != null)
-      {
-        var message:String = Printer.toString(deprecatedClassMeta.params[0]);
-        _deprecatedTypes.set(path, message);
-      }
-
-      for (field in decl.fields)
-      {
-        var deprecatedMeta = field.meta.find((m) -> m.name == ':deprecated');
-        if (deprecatedMeta != null)
-        {
-          var message:String = Printer.toString(deprecatedMeta.params[0]);
-          var fields:Map<String, String> = _deprecatedFields.get(path) ?? [];
-
-          fields.set(field.name, message);
-          _deprecatedFields.set(path, fields);
-        }
-      }
-    }
-    else if (_scriptEnumDescriptors.exists(path))
-    {
-      var decl:EnumDecl = _scriptEnumDescriptors.get(path);
-
-      var deprecatedClassMeta = decl.meta.find((m) -> m.name == ':deprecated');
-      if (deprecatedClassMeta != null)
-      {
-        var message:String = Printer.toString(deprecatedClassMeta.params[0]);
-        _deprecatedTypes.set(path, message);
-      }
-    }
-  }
-  static function registerScriptClass(c:ClassDecl)
-  {
-    var name = Util.getFullyQualifiedName(c);
-
-    if (checkDuplicate(name)) return;
-
-    Polymod.debug('Registering scripted class $name');
-    _scriptClassDescriptors.set(name, c);
-    registryStamp++;
-    registerDeprecatedFields(name);
-  }
-
-  static function registerScriptInterface(i:InterfaceDecl)
-  {
-    var name:String = i.name;
-    if (i.pkg != null && i.pkg.length > 0)
-    {
-      name = i.pkg.join('.') + '.' + i.name;
-    }
-
-    if (checkDuplicate(name)) return;
-
-    Polymod.debug('Registering scripted interface $name');
-    _scriptInterfaceDescriptors.set(name, i);
-    registryStamp++;
-    registerDeprecatedFields(name);
-  }
-
-  static function registerScriptEnum(e:EnumDecl)
-  {
-    var name = e.name;
-    if (e.pkg != null)
-    {
-      name = e.pkg.join(".") + "." + name;
-    }
-
-    if (checkDuplicate(name)) return;
-
-    Polymod.debug('Registering scripted enum $name');
-    _scriptEnumDescriptors.set(name, e);
-    registryStamp++;
-    registerDeprecatedFields(name);
-  }
-
-  static function checkDuplicate(name:String):Bool
-  {
-    var foundType:String = null;
-
-    if (_scriptClassDescriptors.exists(name))
-    {
-      foundType = "scripted class";
-    }
-    else if (_scriptInterfaceDescriptors.exists(name) || PolymodScriptClass.interfaceImpls.exists(name))
-    {
-      foundType = "scripted interface";
-    }
-    else if (_scriptEnumDescriptors.exists(name))
-    {
-      foundType = "enum";
-    }
-
-    if (foundType != null)
-    {
-      Polymod.error(
-        SCRIPTED_CLASS_ALREADY_REGISTERED,
-        'A $foundType with the fully qualified name "$name" has already been defined. Please change the name or the package to ensure uniqueness.',
-        SCRIPT_RUNTIME
-      );
-      return true;
-    }
-
-    return false;
-  }
-
-  private static function registerImportForPackage(pkg:Null<Array<String>>, imp:ClassImport, isUsing:Bool = false)
+  function registerImportForPackage(pkg:Null<Array<String>>, imp:ClassImport, isUsing:Bool = false)
   {
     var impFilePkg:String = pkg?.join(".") ?? "";
-    var map:SafeMap<Array<ClassImport>> = isUsing ? _scriptClassUsings : _scriptClassImports;
+    var map:SafeMap<Array<ClassImport>> = isUsing ? Environment.instance._scriptClassUsings : Environment.instance._scriptClassImports;
 
     if (!map.exists(impFilePkg))
     {
@@ -1031,16 +820,6 @@ class Interp
     }
 
     map.get(impFilePkg).push(imp);
-  }
-
-  public static function findScriptClassDescriptor(name:String)
-  {
-    return _scriptClassDescriptors.get(name);
-  }
-
-  public static function findScriptInterfaceDescriptor(name:String)
-  {
-    return _scriptInterfaceDescriptors.get(name);
   }
 
   private function resetVariables()
@@ -1073,85 +852,16 @@ class Interp
     }
   }
 
-  public function storePersistentStaticFields():Void
-  {
-    for (key => decl in _scriptClassDescriptors)
-    {
-      var persistentFields:Null<Map<String, Dynamic>> = null;
-
-      var persistentFieldDecls:Array<FieldDecl> = decl.staticFields.filter((f) -> f.meta.length > 0 && (f.meta.findIndex((m) -> m.name == ':persistent') != -1));
-      for (field in persistentFieldDecls)
-      {
-        switch (field.kind)
-        {
-          case KVar(v):
-            if (v.set != null && (v.set == 'never' || v.set == 'set' && v.get != null && v.get == 'get') && field.meta.findIndex((m) -> m.name == ':isVar') == -1)
-              continue;
-
-            // Getting the static field with getScriptClassStaticField can call the initializer for unaccessed fields.
-            // If this throws an error, it can cause other values to not be saved.
-
-            // Read the stored value directly.
-            var prefixedName:String = '$key#${field.name}';
-            if (!this.variables.exists(prefixedName)) continue;
-
-            persistentFields ??= new Map<String, Dynamic>();
-            persistentFields.set(field.name, this.variables.get(prefixedName));
-          default:
-            // Don't save functions.
-        }
-      }
-
-      if (persistentFields != null)
-        _scriptPersistentFields.set(key, persistentFields);
-    }
-  }
-
   public function clearScriptClassDescriptors():Void
   {
-    // Save all static fields with the @:persistent metadata.
-    storePersistentStaticFields();
-
-    // Clear the script class descriptors.
-    _scriptClassDescriptors.clear();
-    _staticFieldDeclCache.clear();
-    scriptClassOrigins.clear();
-    registryStamp++;
+    Environment.instance.clearAllDescriptors();
 
     _cachedDeprecatedTypes = [];
     _cachedDeprecatedFields = [];
-
     _deprecatedTypes.clear();
     _deprecatedFields.clear();
-
     _classDeclUsingCache.clear();
-
-    // We clear this field so it later re-generates when validating imports.
-    @:privateAccess
-    PolymodScriptClass._scriptClassesByPackage = null;
-
-    // This needs to be cleared since the scripted interface data could be outdated. Will be later re-populated.
-    @:privateAccess
-    {
-      PolymodScriptClass._classesExtendingInterfaces?.clear();
-      PolymodScriptClass._classesExtendingInterfaces = null;
-    }
-
-    // Do this first since scripted interfaces are checked through their scripted decls.
-    PolymodStaticInterfaceReference.clearScriptedInterfaces();
-    _scriptInterfaceDescriptors.clear();
-    registryStamp++;
-
-    // Clear the script enums.
-    PolymodEnum.clearScriptedEnums();
-    _scriptEnumDescriptors.clear();
-    _scriptTypedefs.clear();
-    registryStamp++;
-
-
-    // Also clear the imports from the import.hx files.
-    _scriptClassImports.clear();
-    _scriptClassUsings.clear();
+    _staticFieldDeclCache.clear();
 
     // Also destroy local variable scope.
     this.resetVariables();
@@ -1171,25 +881,71 @@ class Interp
     };
   }
 
-  public function reloadPersistentStaticFields():Void
+  /**
+   * Upon registering a given scripted type, fetch the list of fields that are considered deprecated through the `@:deprecated` metadata.
+   * @param path The path to the scripted type to check for.
+   */
+  static function registerDeprecatedFields(path:String):Void
   {
-    for (key => fieldVal in _scriptPersistentFields)
+    if (Environment.instance.scriptClassExists(path))
     {
-      if (!_scriptClassDescriptors.exists(key))
-        continue;
+      var decl:ClassDecl = Environment.instance.findScriptClassDescriptor(path);
 
-      var decl:ClassDecl = _scriptClassDescriptors.get(key);
-      for (name => v in fieldVal)
+      var deprecatedClassMeta = decl.meta.find((m) -> m.name == ':deprecated');
+      if (deprecatedClassMeta != null)
       {
-        var persistentField:Null<FieldDecl> = decl.staticFields.find((f) -> f.name == name && (f.meta.findIndex((m) -> m.name == ':persistent') != -1));
-        if (persistentField != null)
+        var message:String = Printer.toString(deprecatedClassMeta.params[0]);
+        _deprecatedTypes.set(path, message);
+      }
+
+      for (field in decl.fields.concat(decl.staticFields))
+      {
+        var deprecatedMeta = field.meta.find((m) -> m.name == ':deprecated');
+        if (deprecatedMeta != null)
         {
-          // Save the field value, we manually set the variables map to avoid calling accessors.
-          this.variables.set('$key#$name', v);
+          var message:String = Printer.toString(deprecatedMeta.params[0]);
+          var fields:Map<String, String> = _deprecatedFields.get(path) ?? [];
+
+          fields.set(field.name, message);
+          _deprecatedFields.set(path, fields);
         }
       }
     }
-    _scriptPersistentFields.clear();
+    else if (Environment.instance.scriptInterfaceExists(path))
+    {
+      var decl:InterfaceDecl = Environment.instance.findScriptInterfaceDescriptor(path);
+
+      var deprecatedClassMeta = decl.meta.find((m) -> m.name == ':deprecated');
+      if (deprecatedClassMeta != null)
+      {
+        var message:String = Printer.toString(deprecatedClassMeta.params[0]);
+        _deprecatedTypes.set(path, message);
+      }
+
+      for (field in decl.fields)
+      {
+        var deprecatedMeta = field.meta.find((m) -> m.name == ':deprecated');
+        if (deprecatedMeta != null)
+        {
+          var message:String = Printer.toString(deprecatedMeta.params[0]);
+          var fields:Map<String, String> = _deprecatedFields.get(path) ?? [];
+
+          fields.set(field.name, message);
+          _deprecatedFields.set(path, fields);
+        }
+      }
+    }
+    else if (Environment.instance.scriptEnumExists(path))
+    {
+      var decl:EnumDecl = Environment.instance.findScriptEnumDescriptor(path);
+
+      var deprecatedClassMeta = decl.meta.find((m) -> m.name == ':deprecated');
+      if (deprecatedClassMeta != null)
+      {
+        var message:String = Printer.toString(deprecatedClassMeta.params[0]);
+        _deprecatedTypes.set(path, message);
+      }
+    }
   }
 
   /**
@@ -2266,7 +2022,7 @@ class Interp
             return found;
           }
         }
-        else if (_scriptEnumDescriptors.exists(imp.fullPath))
+        else if (Environment.instance.scriptEnumExists(imp.fullPath))
         {
           checkTypeForDeprecation(imp.fullPath);
 
@@ -2280,7 +2036,7 @@ class Interp
       }
 
       // Local script enums check.
-      for (name => enm in _scriptEnumDescriptors)
+      for (name => enm in Environment.instance._scriptEnumDescriptors)
       {
         if (enm.pkg != getClassDecl().pkg) continue;
         checkTypeForDeprecation(name);
@@ -2382,15 +2138,14 @@ class Interp
     return true;
   }
 
-  static function resolveImportedScriptClass(imp:ClassImport):Bool
+
+  public static function resolveImportedScriptClass(imp:ClassImport):Bool
   {
-    if (PolymodScriptClass.interfaceImpls.exists(imp.fullPath)
-      || _scriptInterfaceDescriptors.exists(imp.fullPath)
-      || _scriptClassDescriptors.exists(imp.fullPath)
-      || _scriptEnumDescriptors.exists(imp.fullPath))
-    {
-      return true;
-    }
+    if (Environment.instance.scriptClassExists(imp.fullPath)) return true;
+    if (Environment.instance.scriptInterfaceExists(imp.fullPath) || PolymodScriptClass.interfaceImpls.exists(imp.fullPath)) return true;
+    if (Environment.instance.scriptEnumExists(imp.fullPath)) return true;
+    if (Environment.instance.scriptTypedefExists(imp.fullPath)) return true;
+
     return false;
   }
 
@@ -4817,8 +4572,7 @@ class Interp
             if (path.length == 0) continue; // Disallow wildcards imports with no package.
             if ((importsToValidate.get(path.join('.'))?.wildcard) ?? false) continue; // Don't add duplicate wildcards.
 
-            var wildcardImport:ClassImport =
-            {
+            var wildcardImport:ClassImport = {
               name: null,
               pkg: null,
               fullPath: path.join('.'),
@@ -4853,15 +4607,14 @@ class Interp
               }
             }
 
-            var importedClass:ClassImport =
-            {
+            var importedClass:ClassImport = {
               name: clsName,
               pkg: path.slice(0, path.length - 1),
               fullPath: path.join("."),
               field: false
             };
 
-            if (!_scriptEnumDescriptors.exists(importedClass.fullPath))
+            if (!Environment.instance.scriptEnumExists(importedClass.fullPath))
             {
               if (resolveImportedClass(importedClass) && importedClass.cls == null && importedClass.enm == null && importedClass.abs == null)
               {
@@ -4913,7 +4666,7 @@ class Interp
                     }
                     else if (ref != null)
                     {
-                      if (_scriptTypedefs.exists(importedClass.fullPath) || isTypeName(fldName))
+                      if (Environment.instance.scriptTypedefExists(importedClass.fullPath) || Tools.isTypeName(fldName))
                       {
                         importsToValidate.set(importedClass.name, importedClass);
                         continue;
@@ -4986,7 +4739,7 @@ class Interp
             abs: null
           };
 
-          if (!_scriptEnumDescriptors.exists(importedClass.fullPath))
+          if (!Environment.instance.scriptEnumExists(importedClass.fullPath))
           {
             if (resolveImportedClass(importedClass, true) && importedClass.cls == null && importedClass.enm == null && importedClass.abs == null)
             {
@@ -5043,14 +4796,13 @@ class Interp
             isFinal: c.isFinal,
             staticFields: staticFields,
           };
-          registerScriptClassBlacklist(classDecl);
-          registerScriptClass(classDecl);
-          scriptClassOrigins.set(Util.getFullyQualifiedName(classDecl), origin);
+          Environment.instance.registerScriptClassBlacklist(classDecl);
+          Environment.instance.registerScriptClass(classDecl);
+          Environment.instance.scriptClassOrigins.set(Util.getFullyQualifiedName(classDecl), origin);
         case DInterface(i):
           if (isImportFile) continue;
 
-          var interfaceDecl:InterfaceDecl =
-          {
+          var interfaceDecl:InterfaceDecl = {
             imports: imports,
             importsToValidate: importsToValidate,
             usings: usings,
@@ -5065,7 +4817,7 @@ class Interp
             isFinal: i.isFinal,
             fields: i.fields,
           }
-          registerScriptInterface(interfaceDecl);
+          Environment.instance.registerScriptInterface(interfaceDecl);
         case DEnum(e):
           if (isImportFile) continue;
 
@@ -5093,13 +4845,13 @@ class Interp
             fields: e.fields,
           };
 
-          registerScriptEnum(enumDecl);
+          Environment.instance.registerScriptEnum(enumDecl);
         case DTypedef(t):
           if (isImportFile) continue;
           var prefix:String = (pkg != null && pkg.length > 0) ? pkg.join('.') + '.' : '';
-          _scriptTypedefs.set(prefix + t.name, true);
+          Environment.instance._scriptTypedefs.set(prefix + t.name, true);
           var moduleName:String = new haxe.io.Path(origin).file;
-          if (moduleName != t.name) _scriptTypedefs.set(prefix + moduleName + '.' + t.name, true);
+          if (moduleName != t.name) Environment.instance._scriptTypedefs.set(prefix + moduleName + '.' + t.name, true);
       }
     }
   }
@@ -5384,9 +5136,9 @@ class Interp
     }
 
     // Arrange a list of module types to all validate imports with.
-    var scriptedTypes:Array<ModuleType> = [for (cls in _scriptClassDescriptors) cls];
-    scriptedTypes = scriptedTypes.concat([for (inter in _scriptInterfaceDescriptors) inter]);
-    scriptedTypes = scriptedTypes.concat([for (enm in _scriptEnumDescriptors) enm]);
+    var scriptedTypes:Array<ModuleType> = [for (cls in Environment.instance._scriptClassDescriptors) cls];
+    scriptedTypes = scriptedTypes.concat([for (inter in Environment.instance._scriptInterfaceDescriptors) inter]);
+    scriptedTypes = scriptedTypes.concat([for (enm in Environment.instance._scriptEnumDescriptors) enm]);
 
     for (moduleType in scriptedTypes)
     {
@@ -5451,7 +5203,7 @@ class Interp
 
       // Import classes from the import.hx files.
       var modulePkg:String = moduleType.pkg?.join(".") ?? "";
-      for (key => imps in _scriptClassImports)
+      for (key => imps in Environment.instance._scriptClassImports)
       {
         if (!modulePkg.startsWith(key) && key.length != 0) continue;
 
@@ -5474,7 +5226,7 @@ class Interp
         }
       }
 
-      for (key => uses in _scriptClassUsings)
+      for (key => uses in Environment.instance._scriptClassUsings)
       {
         if (!modulePkg.startsWith(key) && modulePkg.length != 0) continue;
 
@@ -5514,7 +5266,7 @@ class Interp
         }
         #end
 
-        if (_scriptTypedefs.exists(imp.fullPath)) continue;
+        if (Environment.instance.scriptTypedefExists(imp.fullPath)) continue;
 
         // Attempt to import static fields.
         if ((imp.pkg?.length ?? 0) > 0)
@@ -5522,7 +5274,7 @@ class Interp
           var path:Array<String> = imp.fullPath.split('.');
           var clsPath:String = imp.pkg.join('.');
           var fldName:String = path[path.length - 1];
-          if (_scriptClassDescriptors.exists(clsPath))
+          if (Environment.instance.scriptClassExists(clsPath))
           {
             if (PolymodScriptClass.blacklistedScriptClasses.contains(clsPath))
             {
@@ -5561,9 +5313,9 @@ class Interp
               }
             }
           }
-          else if (_scriptEnumDescriptors.exists(clsPath))
+          else if (Environment.instance.scriptEnumExists(clsPath))
           {
-            var enm:EnumDecl = _scriptEnumDescriptors.get(clsPath);
+            var enm:EnumDecl = Environment.instance.findScriptEnumDescriptor(clsPath);
             for (fld in enm.fields)
             {
               if (fld.name == fldName)
@@ -5585,7 +5337,7 @@ class Interp
           }
         }
 
-        if (_scriptTypedefs.exists(imp.fullPath)) continue;
+        if (Environment.instance.scriptTypedefExists(imp.fullPath)) continue;
 
         Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Could not import ${imp.fullPath}. Check to ensure the module exists and is spelled correctly.', SCRIPT_RUNTIME);
       }
@@ -5593,7 +5345,7 @@ class Interp
       // Add the scripted usings.
       for (key => use in moduleType.usingsToValidate)
       {
-        if (_scriptClassDescriptors.exists(use.fullPath))
+        if (Environment.instance.scriptClassExists(use.fullPath))
         {
           moduleType.usings.set(key, use);
           continue;
@@ -5607,15 +5359,8 @@ class Interp
       }
     }
 
-    // Clean up invalid class descriptor to prevent further processing
-    function removeClass(path:String)
-    {
-      _scriptClassDescriptors.remove(path);
-      registryStamp++;
-    }
-
     // Validate each script class to make sure there's nothing wrong with them.
-    for (cls in _scriptClassDescriptors)
+    for (cls in Environment.instance._scriptClassDescriptors)
     {
       // Check if the scripted classes extend the right type.
       if (cls.extend == null) continue;
@@ -5646,33 +5391,33 @@ class Interp
       }
       #end
 
-      if (PolymodScriptClass.interfaceImpls.exists(fullPath) || _scriptInterfaceDescriptors.exists(fullPath))
+      if (PolymodScriptClass.interfaceImpls.exists(fullPath) || Environment.instance.scriptInterfaceExists(fullPath))
       {
         Polymod.error(
           SCRIPTED_CLASS_UNRESOLVED_IMPORT,
           'Class ${cls.name} cannot extend interface ${superClassPath}. Use "implements" instead of "extends".',
           SCRIPT_RUNTIME
         );
-        removeClass(fullPath);
+        Environment.instance.removeScriptClass(fullPath);
         continue;
       }
 
       if (PolymodScriptClass.importOverrides.exists(fullPath) && PolymodScriptClass.importOverrides.get(fullPath) == null)
       {
         Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not extend ${superClassPath}: class is blacklisted.', SCRIPT_RUNTIME);
-        removeClass(fullPath);
+        Environment.instance.removeScriptClass(fullPath);
       }
       else if (PolymodScriptClass.blacklistedScriptClasses.contains(fullPath))
       {
         Polymod.error(SCRIPTED_CLASS_BLACKLISTED_MODULE, 'Could not extend ${superClassPath}: scripted class is blacklisted.', SCRIPT_RUNTIME);
-        removeClass(fullPath);
+        Environment.instance.removeScriptClass(fullPath);
       }
-      else if (PolymodFinalMacro.getAllClassFinals().contains(fullPath) || _scriptClassDescriptors.get(fullPath)?.isFinal)
+      else if (PolymodFinalMacro.getAllClassFinals().contains(fullPath) || !Environment.instance.findScriptClassDescriptor(fullPath)?.isFinal)
       {
         Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Cannot extend final class "${superClassPath}".', SCRIPT_RUNTIME);
-        removeClass(fullPath);
+        Environment.instance.removeScriptClass(fullPath);
       }
-      else if (clsExtend == null && !_scriptClassDescriptors.exists(fullPath))
+      else if (clsExtend == null && !Environment.instance.scriptClassExists(fullPath))
       {
         // superClass is not a class or does not exists at all
         Polymod.error(
@@ -5680,7 +5425,7 @@ class Interp
           'Could not extend ${superClassPath}. Make sure the module to extend ${superClassPath.indexOf('.') != -1 ? "is a valid path" : "has been imported"} and is spelled correctly.',
           SCRIPT_RUNTIME
         );
-        removeClass(fullPath);
+        Environment.instance.removeScriptClass(fullPath);
       }
       else
       {
@@ -5701,7 +5446,7 @@ class Interp
     // Once all superclasses are resolved, look for circular inheritance and report them.
     var circularExtends:Map<String, String> = [];
 
-    for (path => cls in _scriptClassDescriptors)
+    for (path => cls in Environment.instance._scriptClassDescriptors)
     {
       var allPaths:Array<String> = [];
       var currentPath:Null<String> = path;
@@ -5710,7 +5455,7 @@ class Interp
       {
         allPaths.push(currentPath);
 
-        var superClassDesc = _scriptClassDescriptors.get(currentPath);
+        var superClassDesc = Environment.instance.findScriptClassDescriptor(currentPath);
         var superClass:Null<CType> = superClassDesc?.extend;
 
         if (superClass != null) {
@@ -5732,18 +5477,12 @@ class Interp
     {
       // Report invalid circular dependencies and exclude them.
       Polymod.error(SCRIPT_PARSE_FAILED, 'Could not load scripted class "$path", its superclasses form a circular dependency: $chain', SCRIPT_RUNTIME);
-      removeClass(path);
-    }
-
-    function removeInterface(path:String)
-    {
-      _scriptInterfaceDescriptors.remove(path);
-      registryStamp++;
+      Environment.instance.removeScriptClass(path);
     }
 
     // Re-iterate through the interfaces to validate that any extends are properly imported.
     // We don't have an Interp inside interfaces so we have to do this.
-    for (path => inter in _scriptInterfaceDescriptors)
+    for (path => inter in Environment.instance._scriptInterfaceDescriptors)
     {
       if (inter.extend.length == 0) continue;
 
@@ -5762,20 +5501,20 @@ class Interp
             var fullPath = inter.imports.get(superClassPath)?.fullPath ?? superClassPath;
 
             // Check to see if said interface exists.
-            if (!PolymodScriptClass.interfaceImpls.exists(fullPath) && !_scriptInterfaceDescriptors.exists(fullPath))
+            if (!PolymodScriptClass.interfaceImpls.exists(fullPath) && !Environment.instance.scriptInterfaceExists(fullPath))
             {
               Polymod.error(
                 SCRIPTED_CLASS_UNRESOLVED_IMPORT,
                 'Cannot extend Interface "${superClassPath}" Check to ensure it exists and is spelled correctly.',
                 SCRIPT_RUNTIME
               );
-              removeInterface(interfacePath);
+              Environment.instance.removeScriptInterface(interfacePath);
               break;
             }
-            else if (PolymodFinalMacro.getAllInterfacesFinals().contains(fullPath) || _scriptInterfaceDescriptors.get(fullPath)?.isFinal)
+            else if (PolymodFinalMacro.getAllInterfacesFinals().contains(fullPath) || Environment.instance.findScriptInterfaceDescriptor(fullPath)?.isFinal)
             {
               Polymod.error(SCRIPTED_CLASS_UNRESOLVED_IMPORT, 'Cannot extend final interface "${superClassPath}".', SCRIPT_RUNTIME);
-              removeInterface(interfacePath);
+              Environment.instance.removeScriptInterface(interfacePath);
               break;
             }
           default:
@@ -5811,7 +5550,7 @@ class Interp
       if (resolveImportedClass(classImport, false, true) && classImport.cls == null && classImport.enm == null && classImport.abs == null)
       {
         // We weren't able to resolve any native class, so we check for scripted classes.
-        if (_scriptClassDescriptors.exists(classImport.fullPath))
+        if (Environment.instance.scriptClassExists(classImport.fullPath))
         {
           if (PolymodScriptClass.blacklistedScriptClasses.contains(classImport.fullPath))
           {
@@ -5819,7 +5558,7 @@ class Interp
             return [];
           }
 
-          var cls:ClassDecl = _scriptClassDescriptors.get(classImport.fullPath);
+          var cls:ClassDecl = Environment.instance.findScriptClassDescriptor(classImport.fullPath);
           for (fld in cls.staticFields)
           {
             // Don't import this field if it has the `@:noImportGlobal` metadata.
@@ -5850,9 +5589,9 @@ class Interp
             validImports.set(fld.name, fieldImport);
           }
         }
-        else if (_scriptEnumDescriptors.exists(classImport.fullPath))
+        else if (Environment.instance.scriptEnumExists(classImport.fullPath))
         {
-          var enm:EnumDecl = _scriptEnumDescriptors.get(classImport.fullPath);
+          var enm:EnumDecl = Environment.instance.findScriptEnumDescriptor(classImport.fullPath);
           for (fld in enm.fields)
           {
             var fieldImport:ClassImport =
@@ -6190,7 +5929,7 @@ class Interp
     if (['scriptInit', 'listScriptClasses'].contains(fieldName)) return true;
 
     #if POLYMOD_CPPIA
-    if (!_scriptClassDescriptors.exists(clsName) && PolymodCppiaClassReference.hasCppiaClass(clsName))
+    if (!Environment.instance.scriptClassExists(clsName) && PolymodCppiaClassReference.hasCppiaClass(clsName))
     {
       var cppiaCls = PolymodCppiaClassReference.getCppiaClass(clsName);
       return cppiaCls != null && Type.getClassFields(cppiaCls).contains(fieldName);
@@ -6206,7 +5945,7 @@ class Interp
     if (["scriptInit", "listScriptClasses"].contains(fnName)) return true;
 
     #if POLYMOD_CPPIA
-    if (!_scriptClassDescriptors.exists(clsName) && PolymodCppiaClassReference.hasCppiaClass(clsName))
+    if (!Environment.instance.scriptClassExists(clsName) && PolymodCppiaClassReference.hasCppiaClass(clsName))
     {
       var cppiaCls = PolymodCppiaClassReference.getCppiaClass(clsName);
       return cppiaCls != null && Type.getClassFields(cppiaCls).contains(fnName) && Reflect.isFunction(Reflect.field(cppiaCls, fnName));
@@ -6229,7 +5968,7 @@ class Interp
   public function getScriptClassStaticField(clsName:String, fieldName:String, bypassAccessor:Bool = false):Null<Dynamic>
   {
     #if POLYMOD_CPPIA
-    if (!_scriptClassDescriptors.exists(clsName))
+    if (!Environment.instance.scriptClassExists(clsName))
     {
       var cppia = PolymodCppiaClassReference.tryBuildCppia(clsName);
       if (cppia != null) return cppia.getField(fieldName);
@@ -6424,9 +6163,9 @@ class Interp
       return _staticFieldDeclCache.get(cacheKey);
     }
 
-    if (_scriptClassDescriptors.exists(clsName))
+    if (Environment.instance.scriptClassExists(clsName))
     {
-      var cls = _scriptClassDescriptors.get(clsName);
+      var cls = Environment.instance.findScriptClassDescriptor(clsName);
       var staticFields = cls.staticFields;
 
       for (f in staticFields)
@@ -6448,6 +6187,40 @@ class Interp
       return null;
     }
   }
+
+  inline function freshLookups():Void
+  {
+    if (_lookupStamp != Environment.instance.registryStamp)
+    {
+      _lookupStamp = Environment.instance.registryStamp;
+      _plainIds.clear();
+      _missedPaths.clear();
+      _enumIdents.clear();
+      _enumNames.clear();
+    }
+  }
+
+  function startsAtValue(e:Expr):Bool
+  {
+    var at:Expr = e;
+    while (true)
+    {
+      switch (Tools.expr(at))
+      {
+        case EField(sub, _):
+          at = sub;
+        case EIdent(id):
+          if (id == "this" || id == "super") return true;
+          if (locals.exists(id) || variables.exists(id)) return true;
+          @:privateAccess
+          return _proxy != null && _proxy.findVar(id, true) != null;
+        default:
+          return true;
+      }
+    }
+    return false;
+  }
+
 }
 
 typedef LocalVar =

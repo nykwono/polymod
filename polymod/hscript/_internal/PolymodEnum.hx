@@ -38,10 +38,9 @@ class PolymodEnum
   public static function tryBuild(enmName:String):Null<PolymodEnum>
   {
     @:privateAccess
-    if (Interp._scriptEnumDescriptors.exists(enmName))
+    if (Environment.instance.scriptEnumExists(enmName))
     {
-      @:privateAccess
-      var enm = Interp._scriptEnumDescriptors.get(enmName);
+      var enm:EnumDecl = Environment.instance.findScriptEnumDescriptor(enmName);
 
       if (_enumCache.exists(enmName)) return _enumCache.get(enmName);
 

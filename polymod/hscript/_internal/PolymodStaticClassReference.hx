@@ -49,9 +49,9 @@ class PolymodStaticClassReference
     #end
 
     @:privateAccess {
-      if (Interp._scriptClassDescriptors.exists(clsName) && !PolymodScriptClass.blacklistedScriptClasses.contains(clsName))
+      if (Environment.instance.scriptClassExists(clsName) && !PolymodScriptClass.blacklistedScriptClasses.contains(clsName))
       {
-        return new PolymodStaticClassReference(Interp._scriptClassDescriptors.get(clsName));
+        return new PolymodStaticClassReference(Environment.instance.findScriptClassDescriptor(clsName));
       }
       else
       {

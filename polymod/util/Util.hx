@@ -6,8 +6,8 @@ import polymod.Polymod;
 import polymod.format.BaseParseFormat;
 import polymod.format.ParseRules;
 import polymod.fs.PolymodFileSystem.IFileSystem;
+import polymod.hscript._internal.Environment;
 import polymod.hscript._internal.Expr;
-import polymod.hscript._internal.Interp;
 import polymod.hscript._internal.PolymodScriptClass;
 import polymod.hscript._internal.PolymodStaticClassReference;
 #if unifill
@@ -852,11 +852,11 @@ class Util
     else if (Std.isOfType(cls, String))
     {
       clsName = cast cls;
-      if (Interp.findScriptInterfaceDescriptor(clsName) != null)
+      if (Environment.instance.scriptInterfaceExists(clsName))
       {
         return clsName;
       }
-      else if (Interp.findScriptClassDescriptor(clsName) != null)
+      else if (Environment.instance.scriptClassExists(clsName))
       {
         return clsName;
       }
